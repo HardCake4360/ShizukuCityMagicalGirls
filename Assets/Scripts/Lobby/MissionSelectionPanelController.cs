@@ -110,10 +110,10 @@ public sealed class MissionSelectionPanelController : MonoBehaviour
         root.SetActive(false);
 
         RectTransform rootRect = root.GetComponent<RectTransform>();
-        rootRect.anchorMin = new Vector2(0.5f, 0.5f);
-        rootRect.anchorMax = new Vector2(0.5f, 0.5f);
-        rootRect.pivot = new Vector2(0.5f, 0.5f);
-        rootRect.anchoredPosition = new Vector2(260f, 0f);
+        rootRect.anchorMin = new Vector2(0f, 0.5f);
+        rootRect.anchorMax = rootRect.anchorMin;
+        rootRect.pivot = rootRect.anchorMin;
+        rootRect.anchoredPosition = new Vector2(40f, 0f);
         rootRect.sizeDelta = new Vector2(620f, 640f);
         root.AddComponent<Image>().color = PanelColor;
 

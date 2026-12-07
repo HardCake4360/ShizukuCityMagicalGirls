@@ -60,10 +60,10 @@ public class MachineGunWeapon : ProjectileWeapon
         }
     }
 
-    protected override void OnDisable()
+    public override void CancelAttack()
     {
-        base.OnDisable();
         ClearAttackState();
+        base.CancelAttack();
     }
 
     public override void OnAttackPressed()
@@ -194,8 +194,6 @@ public class MachineGunWeapon : ProjectileWeapon
     protected virtual void ClearAttackState()
     {
         RemoveAttackSlow();
-        RemoveAimTurnSpeedLimit();
-        ClearWeaponAnimation();
         state = MachineGunState.Idle;
         isAttacking = false;
         isAttackButtonHeld = false;

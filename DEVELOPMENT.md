@@ -404,9 +404,8 @@ Lobby mission UI setup:
 4. The final launch button requires no persistent `On Click` entry; the panel controller registers it and
    loads `GamePlayScene` through `SceneLoadManager`.
 
-GamePlayScene contains a `Mission Runtime` root. Directly entering that scene runs the prototype fallback
-mission with an existing scene Player. Entering through Lobby uses the selected character prefab and disables
-the pre-placed Player objects when `Replace Scene Players` is enabled.
+GamePlayScene contains a `Mission Runtime` root. Direct entry runs the prototype mission and spawns the
+configured fallback character. Lobby entry spawns the character selected in Lobby through the same prefab path.
 
 ## Lobby Character Handoff
 
@@ -453,7 +452,7 @@ the cursor, and re-enabling an icon preserve lock dimming. Achievement events fa
 over 0.2 unscaled seconds on unlock, retaining any still-applicable selection dim. Original Graphic color
 or CanvasGroup alpha is preserved. This does not add lock artwork. Legacy
 DefaultCharacter is retained as an unconfigured, locked prototype, excluded from actual selection and
-unlock hints. Direct battle-scene testing still uses its pre-placed Player.
+unlock hints. Direct battle-scene testing uses the Yukari character definition.
 
 There are currently only five authored achievements: completing them unlocks Yukari, but another 15
 unique achievements must be authored to reach all four unlock milestones. The original Chapter01 gate
@@ -484,22 +483,17 @@ entries are already wired to Rikka, Yukari, Sera, Arisa, and Mayu.
 On the second sortie click, `LobbyMissionReadyController` snapshots the selected target (or the focused
 target when Idle) before the launch UI transition hides the cursor. The same entry drives the before/after
 transformation, and its definition is retained by `MissionSessionManager` across scene loading.
-`MissionRuntimeController` then disables pre-placed Players and creates that definition's gameplay prefab
-at `Player Spawn Point`, or at the origin when no spawn point is assigned. An invalid selected prefab
-blocks launch instead of silently using a different character.
+`MissionRuntimeController` creates that definition's gameplay prefab at `Lobby Player Spawn` (world origin).
+Direct entry uses the configured fallback definition and `Direct Player Spawn` (world Y -7.35). An invalid
+selected prefab blocks launch instead of silently using a different character.
 
-After preparing the Player, the runtime rebinds every `HorizontalTiledBackground` in that scene to its
-active orthographic MainCamera (falling back to its active orthographic camera). This includes inactive
-background objects, so later enabling one cannot restore the old scene Player's camera. The background
-also reacquires Camera.main when its tracked camera becomes disabled during gameplay. Its existing
-horizontal-only following, authored height/depth, padding, and tiled width behavior are preserved.
+After preparing the Player, the runtime binds every `HorizontalTiledBackground` in that scene, including
+inactive ones, to the scene's `Battle Camera`.
 
 Character definitions are in `Assets/Resources/Missions/Characters`; the five gameplay prefabs in
-`Assets/Prefab/PlayableCharacters` preserve the existing battle characters' visuals, animation controllers,
-weapons, physics, and cameras. The original scene Players and legacy DefaultCharacter are preserved for
-direct-scene testing. Editing the new prefabs changes the characters used by Lobby launches; editing the
-old scene objects no longer changes those launches. For additional characters, create a definition with
-a Player prefab and assign it to the matching standing entry's `Playable Character` field.
+`Assets/Prefab/PlayableCharacters` are shared by direct and Lobby entry. Assign both weapon slots explicitly
+on `PlayerWeaponController`; an empty slot does not count as a battle entry input. For additional characters,
+create a definition with a Player prefab and assign it to the matching standing entry's `Playable Character` field.
 
 `Assets/Editor/CharacterLaunchTests.cs` covers all five definitions/loadouts, saved Lobby icon bindings,
 session handoff, and preserving the launch choice when cursor focus is cleared during the UI transition.
@@ -714,9 +708,8 @@ under cover rather than leaving a permanent white screen. Other scene loads reta
 
 GamePlayScene has a new independent root `Battle Camera`, with Camera, AudioListener, URP data,
 and BattleCameraRig. Its authored orthographic Size (currently 2.07) is the normal gameplay view.
-The selected character's old output-camera pose/projection/size is not imported. Only one same-scene
-screen-output camera/listener remains enabled; character RenderTexture cameras and display meshes
-stay active. Selected-player aiming and the tiled background use Battle Camera. The rig performs
+The scene owns the screen-output camera and AudioListener. Character prefabs retain their RenderTexture
+cameras. Selected-player aiming and the tiled background use Battle Camera. The rig performs
 gameplay follow/look-ahead/charge widening, separate from BattleEntryDirector's arrival presentation.
 
 The after clip is snapshotted from the chosen LobbyStandingCharacterEntry into MissionLaunchRequest
@@ -748,16 +741,14 @@ BattleEntryTests covers no-input hold, standing pose restoration, fresh/held inp
 damage protection, exact camera-size return, abort cleanup, legacy versus RenderTexture cameras,
 held-bomb release after another control starts combat, first analog-trigger attack acceptance,
 after-clip handoff/one-shot/final-frame hold, long-clip input gating and animation cleanup,
-and saved-scene references. These tests are compiled. Batch execution was refused by Unity's
-project-already-open guard; the existing editor was not closed or modified. Actual Unity Test
-Runner/Play Mode execution must be verified separately.
+and saved-scene references. Run `BattleEntryTests` and `CharacterLaunchTests` together in Edit Mode
+to check entry behavior and the saved character loadouts.
 
 ## Battle Camera Directional Follow and Charging Vision
 
-GamePlayScene's `Battle Camera / BattleCameraRig` is now the gameplay camera authority; character
-output Cameras/AudioListeners are disabled at binding and are never used as camera-setting sources.
-RenderTexture cameras remain enabled because they render the character's pixel/mesh presentation,
-not the screen-output view. Camera follow offset, projection, culling and default Size come from
+GamePlayScene's `Battle Camera / BattleCameraRig` owns the gameplay camera. The rig disables any legacy
+screen camera and listener on the bound player hierarchy and leaves its RenderTexture cameras enabled.
+Camera follow offset, projection, culling and default Size come from
 the scene camera. PlayerWeaponController aim, HomingMissileWeapon charge/lock-on, and background
 tracking are all bound to this scene camera, including when launching a selected character.
 

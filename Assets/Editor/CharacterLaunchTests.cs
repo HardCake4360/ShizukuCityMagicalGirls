@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
@@ -13,7 +14,6 @@ using UnityEngine.UI;
 public sealed class CharacterLaunchTests
 {
     private readonly List<GameObject> created = new();
-    private readonly List<Scene> createdScenes = new();
     private readonly List<ScriptableObject> createdDefinitions = new();
     private AchievementManager previousAchievementManager;
     private AchievementManager testAchievementManager;
@@ -64,10 +64,6 @@ public sealed class CharacterLaunchTests
             if (instance != null)
                 Object.DestroyImmediate(instance);
         created.Clear();
-        foreach (Scene scene in createdScenes)
-            if (scene.IsValid() && scene.isLoaded)
-                EditorSceneManager.CloseScene(scene, true);
-        createdScenes.Clear();
         foreach (ScriptableObject definition in createdDefinitions)
             if (definition != null)
                 Object.DestroyImmediate(definition);
@@ -461,7 +457,7 @@ public sealed class CharacterLaunchTests
         Set(summary, "progressPercentColor", Color.red);
         Set(summary, "totalAchievementCountColor", Color.green);
         Set(summary, "completedAchievementCountColor", Color.blue);
-        Set(summary, "chapterNumberColor", Color.yellow);
+        Set(summary, "chapterNumberColor", (Color)new Color32(255, 255, 0, 255));
         Set(summary, "remainingAchievementCountColor", Color.cyan);
         Set(summary, "characterNameColor", (Color)new Color32(255, 0, 255, 128));
         percentage.richText = false;
@@ -732,12 +728,12 @@ public sealed class CharacterLaunchTests
         }
     }
 
-    [TestCase("Rikka", typeof(SniperRifleWeapon))]
-    [TestCase("Yukari", typeof(HomingMissileWeapon))]
-    [TestCase("Sera", typeof(MachineGunWeapon))]
-    [TestCase("Arisa", typeof(HitscanWeapon))]
-    [TestCase("Mayu", typeof(SwordWeapon))]
-    public void EachCharacterHasItsOwnPlayablePrefabAndLoadout(string name, System.Type weaponType)
+    [TestCase("Rikka", typeof(ProjectileWeapon), typeof(SniperRifleWeapon))]
+    [TestCase("Yukari", typeof(BazookaWeapon), typeof(HomingMissileWeapon))]
+    [TestCase("Sera", typeof(ProjectileWeapon), typeof(MachineGunWeapon))]
+    [TestCase("Arisa", typeof(HitscanWeapon), null)]
+    [TestCase("Mayu", typeof(SwordWeapon), typeof(SwordWeapon))]
+    public void EachCharacterHasItsOwnPlayablePrefabAndLoadout(string name, System.Type mainType, System.Type specialType)
     {
         PlayableCharacterDefinition character = Character(name);
         Assert.That(character, Is.Not.Null);
@@ -747,10 +743,84 @@ public sealed class CharacterLaunchTests
         Assert.That(prefab.activeSelf, Is.True);
         Assert.That(prefab.GetComponentsInChildren<Player>(true), Has.Length.EqualTo(1));
         Assert.That(prefab.GetComponentInChildren<GroundChecker>(true), Is.Not.Null);
-        Assert.That(prefab.GetComponentInChildren<Camera>(true), Is.Not.Null);
-        Assert.That(prefab.GetComponentInChildren(weaponType, true), Is.Not.Null);
+        Camera[] cameras = prefab.GetComponentsInChildren<Camera>(true);
+        Assert.That(cameras, Has.Length.EqualTo(1));
+        Assert.That(cameras[0].targetTexture, Is.Not.Null);
+        Assert.That(prefab.GetComponentsInChildren<AudioListener>(true), Is.Empty);
+
         PlayerWeaponController weapons = prefab.GetComponentInChildren<PlayerWeaponController>(true);
-        Assert.That(new SerializedObject(weapons).FindProperty("mainWeapon").objectReferenceValue, Is.Not.Null);
+        using SerializedObject serialized = new(weapons);
+        Weapon main = (Weapon)serialized.FindProperty("mainWeapon").objectReferenceValue;
+        Weapon special = (Weapon)serialized.FindProperty("specialWeapon").objectReferenceValue;
+        Weapon[] prefabWeapons = prefab.GetComponentsInChildren<Weapon>(true);
+        Assert.That(main, Is.TypeOf(mainType));
+        Assert.That(prefabWeapons, Does.Contain(main));
+        Assert.That(main.Damage, Is.Positive);
+        foreach (ProjectileWeapon weapon in prefabWeapons.OfType<ProjectileWeapon>())
+        {
+            using SerializedObject shot = new(weapon);
+            var projectile = (GameObject)shot.FindProperty("projectilePrefab").objectReferenceValue;
+            Assert.That(projectile, Is.Not.Null, weapon.name);
+            Assert.That(projectile.GetComponent<Projectile>(), Is.Not.Null, weapon.name);
+            Assert.That(shot.FindProperty("muzzlePoints").arraySize, Is.Positive, weapon.name);
+            if (weapon is SniperRifleWeapon)
+                Assert.That(projectile.GetComponent<SniperProjectile>(), Is.Not.Null);
+        }
+        if (name == "Mayu")
+        {
+            Assert.That(special, Is.SameAs(main));
+            Assert.That(main.SlotType, Is.EqualTo(WeaponSlotType.DualWeapon));
+        }
+        else
+        {
+            Assert.That(main.SlotType, Is.EqualTo(WeaponSlotType.MainWeapon));
+            if (specialType == null)
+            {
+                Assert.That(special, Is.Null);
+            }
+            else
+            {
+                Assert.That(special, Is.TypeOf(specialType));
+                Assert.That(prefabWeapons, Does.Contain(special));
+                Assert.That(special.SlotType, Is.EqualTo(WeaponSlotType.SpecialWeapon));
+            }
+        }
+    }
+
+    [Test]
+    public void BattleSceneStoresSpawnPointsAndOnlyTheSceneOutputCamera()
+    {
+        Scene battleScene = EditorSceneManager.OpenPreviewScene("Assets/Scenes/GamePlayScene.unity");
+        try
+        {
+            GameObject[] roots = battleScene.GetRootGameObjects();
+            Assert.That(roots.SelectMany(root => root.GetComponentsInChildren<Player>(true)), Is.Empty);
+            MissionRuntimeController runtime = roots.SelectMany(root =>
+                root.GetComponentsInChildren<MissionRuntimeController>(true)).Single();
+            using SerializedObject configuration = new(runtime);
+            Assert.That(configuration.FindProperty("fallbackCharacter").objectReferenceValue, Is.SameAs(Character("Yukari")));
+
+            Transform directSpawn = (Transform)configuration.FindProperty("fallbackPlayerSpawnPoint").objectReferenceValue;
+            Transform lobbySpawn = (Transform)configuration.FindProperty("playerSpawnPoint").objectReferenceValue;
+            Assert.That(directSpawn, Is.Not.Null);
+            Assert.That(lobbySpawn, Is.Not.Null);
+            Assert.That(directSpawn.position, Is.EqualTo(new Vector3(0f, -7.3500004f, 0f)));
+            Assert.That(lobbySpawn.position, Is.EqualTo(Vector3.zero));
+
+            BattleCameraRig rig = (BattleCameraRig)configuration.FindProperty("battleCamera").objectReferenceValue;
+            Assert.That(rig, Is.Not.Null);
+            Camera[] outputCameras = roots.SelectMany(root => root.GetComponentsInChildren<Camera>(true))
+                .Where(camera => camera.targetTexture == null).ToArray();
+            Assert.That(outputCameras, Is.EqualTo(new[] { rig.OutputCamera }));
+            AudioListener[] listeners = roots.SelectMany(root => root.GetComponentsInChildren<AudioListener>(true)).ToArray();
+            Assert.That(listeners, Is.EqualTo(new[] { rig.GetComponent<AudioListener>() }));
+            Assert.That(rig.OutputCamera.isActiveAndEnabled, Is.True);
+            Assert.That(listeners[0].isActiveAndEnabled, Is.True);
+        }
+        finally
+        {
+            EditorSceneManager.ClosePreviewScene(battleScene);
+        }
     }
 
     [Test]
@@ -780,37 +850,43 @@ public sealed class CharacterLaunchTests
     [TestCase("Sera")]
     [TestCase("Arisa")]
     [TestCase("Mayu")]
-    public void BattleBackgroundRebindsFromOldSceneCameraToChosenPlayer(string name)
+    public void SelectedCharacterSpawnsInBattleSceneAndUsesItsCamera(string name)
     {
-        // Exercise the mission binding without touching the user's open scene backgrounds.
-        Scene originalScene = SceneManager.GetActiveScene();
-        Scene testScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-        createdScenes.Add(testScene);
-        SceneManager.SetActiveScene(originalScene);
+        Scene testScene = SceneManager.GetActiveScene();
         Camera oldCamera = Create("Old Scene Camera", typeof(Camera)).GetComponent<Camera>();
-        SceneManager.MoveGameObjectToScene(oldCamera.gameObject, testScene);
         oldCamera.orthographic = true;
         oldCamera.gameObject.SetActive(false);
         HorizontalTiledBackground background = Create("Background", typeof(SpriteRenderer))
             .AddComponent<HorizontalTiledBackground>();
-        SceneManager.MoveGameObjectToScene(background.gameObject, testScene);
         Set(background, "targetCamera", oldCamera);
 
-        GameObject instance = Object.Instantiate(Character(name).GameplayPrefab);
-        created.Add(instance);
-        SceneManager.MoveGameObjectToScene(instance, testScene);
-        Player player = instance.GetComponentInChildren<Player>();
         MissionRuntimeController runtime = Create("Mission Runtime").AddComponent<MissionRuntimeController>();
-        SceneManager.MoveGameObjectToScene(runtime.gameObject, testScene);
+        Transform spawn = Create("Player Spawn").transform;
+        spawn.position = new Vector3(3f, -2f, 0f);
+        Player player = (Player)typeof(MissionRuntimeController)
+            .GetMethod("PreparePlayer", BindingFlags.NonPublic | BindingFlags.Instance)
+            .Invoke(runtime, new object[] { Character(name), spawn });
+        Assert.That(player, Is.Not.Null);
+        created.Add(player.transform.root.gameObject);
+        Assert.That(player.gameObject.scene, Is.EqualTo(testScene));
+        Assert.That(player.transform.position, Is.EqualTo(spawn.position));
+        Assert.That(testScene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Player>()),
+            Is.EqualTo(new[] { player }));
+
+        Camera sceneCamera = Create("Battle Camera", typeof(Camera)).GetComponent<Camera>();
+        sceneCamera.orthographic = true;
+        sceneCamera.tag = "MainCamera";
+        BattleCameraRig rig = sceneCamera.gameObject.AddComponent<BattleCameraRig>();
+        Set(runtime, "battleCamera", rig);
+        rig.BindPlayer(player);
         typeof(MissionRuntimeController).GetMethod("BindPlayerBackgrounds", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(runtime, new object[] { player });
 
         Camera chosenCamera = background.TargetCamera;
-        Assert.That(chosenCamera, Is.Not.Null);
+        Assert.That(chosenCamera, Is.SameAs(sceneCamera));
         Assert.That(chosenCamera.isActiveAndEnabled, Is.True);
-        Assert.That(chosenCamera.CompareTag("MainCamera"), Is.True);
-        Assert.That(chosenCamera.transform.IsChildOf(player.transform), Is.True);
-        Assert.That(chosenCamera, Is.Not.SameAs(oldCamera));
+        using SerializedObject weapons = new(player.GetComponentInChildren<PlayerWeaponController>());
+        Assert.That(weapons.FindProperty("aimCamera").objectReferenceValue, Is.SameAs(sceneCamera));
 
         Texture2D texture = new Texture2D(2, 2);
         Sprite sprite = Sprite.Create(texture, new Rect(0, 0, 2, 2), Vector2.one * 0.5f,
@@ -820,7 +896,8 @@ public sealed class CharacterLaunchTests
         {
             renderer.sprite = sprite;
             background.transform.position = new Vector3(-17f, 4f, 1f);
-            instance.transform.position += Vector3.right * 12f;
+            player.transform.position += Vector3.right * 12f;
+            rig.FollowNow();
             typeof(HorizontalTiledBackground).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance)
                 .Invoke(background, null);
             Assert.That(renderer.bounds.center.x, Is.EqualTo(chosenCamera.transform.position.x).Within(0.001f));

@@ -62,10 +62,10 @@ public class SniperRifleWeapon : ProjectileWeapon
         explosionEffectLifetime = Mathf.Max(0f, explosionEffectLifetime);
     }
 
-    protected override void OnDisable()
+    public override void CancelAttack()
     {
         ClearSniperState();
-        base.OnDisable();
+        base.CancelAttack();
     }
 
     public override bool CanStartAttack()
@@ -105,7 +105,10 @@ public class SniperRifleWeapon : ProjectileWeapon
         }
 
         isAttackButtonHeld = false;
-        FireChargedShot();
+        if (sniperState == SniperState.Holding)
+        {
+            FireChargedShot();
+        }
     }
 
     protected virtual void EnterHolding()
@@ -144,11 +147,7 @@ public class SniperRifleWeapon : ProjectileWeapon
         aimDirection.Normalize();
 
         RemoveHoldSlow();
-        if (owner != null)
-        {
-            owner.SetMovementDirection(aimDirection, true);
-            owner.UpdateWeaponAim(this);
-        }
+        if (owner != null) owner.SetVisualDirectionOverride(this, aimDirection);
 
         EnterReleaseAnimation();
         FireProjectile();

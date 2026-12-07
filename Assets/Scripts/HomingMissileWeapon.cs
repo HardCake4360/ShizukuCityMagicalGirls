@@ -127,10 +127,10 @@ public class HomingMissileWeapon : Weapon
         }
     }
 
-    protected override void OnDisable()
+    public override void CancelAttack()
     {
-        base.OnDisable();
         ClearChargeEffects();
+        base.CancelAttack();
     }
 
     protected override void OnValidate()
@@ -602,7 +602,6 @@ public class HomingMissileWeapon : Weapon
         lockedTargets.Clear();
         missileQueue.Clear();
         RemoveChargeSlow();
-        ClearWeaponAnimation();
         RestoreCameraImmediately();
     }
 

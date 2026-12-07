@@ -4,29 +4,31 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
-using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
 public sealed class BattleEntryTests
 {
-    private Scene scene;
+    private const string PlayerUpdatesInEditMode = "RUN_PLAYER_UPDATES_IN_EDIT_MODE";
+    private InputSettings originalInputSettings;
+    private InputSettings testInputSettings;
     private Gamepad pad;
     private readonly List<InputAction> actions = new();
+    private readonly List<GameObject> created = new();
     private Player player;
     private BattleCameraRig rig;
     private BattleEntryDirector entry;
     private PlayerWeaponController weapons;
+    private SwordWeapon sword;
     private int starts;
     private readonly List<Object> animationAssets = new();
 
     private GameObject Create(string name)
     {
         GameObject result = new(name);
-        SceneManager.MoveGameObjectToScene(result, scene);
+        created.Add(result);
         return result;
     }
     private static void Set(object target, string field, object value)
@@ -46,16 +48,38 @@ public sealed class BattleEntryTests
         InputSystem.Update();
     }
 
+    [OneTimeSetUp]
+    public void EnableInputActionUpdatesInEditMode()
+    {
+        // Input actions ignore editor updates. These tests need the same updates as gameplay.
+        originalInputSettings = InputSystem.settings;
+        testInputSettings = Object.Instantiate(originalInputSettings);
+        testInputSettings.hideFlags = HideFlags.HideAndDontSave;
+        testInputSettings.SetInternalFeatureFlag(PlayerUpdatesInEditMode, true);
+        InputSystem.settings = testInputSettings;
+    }
+
+    [OneTimeTearDown]
+    public void RestoreInputSettings()
+    {
+        if (testInputSettings == null) return;
+        testInputSettings.SetInternalFeatureFlag(PlayerUpdatesInEditMode, false);
+        InputSystem.settings = originalInputSettings;
+        Object.DestroyImmediate(testInputSettings);
+    }
+
     [SetUp]
     public void Setup()
     {
-        scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
         pad = InputSystem.AddDevice<Gamepad>();
         InputSystem.SetDeviceUsage(pad, "BattleEntryTest");
         player = Create("Player").AddComponent<Player>();
         Call(player, "Awake");
         player.SetMovementDirection(Vector2.up);
         weapons = player.gameObject.AddComponent<PlayerWeaponController>();
+        sword = player.gameObject.AddComponent<SwordWeapon>();
+        Set(weapons, "mainWeapon", sword);
+        Set(weapons, "specialWeapon", sword);
         Call(player, "OnEnable");
         Call(weapons, "Awake");
         Call(weapons, "OnEnable");
@@ -91,7 +115,9 @@ public sealed class BattleEntryTests
         if (player != null) Call(player, "OnDisable");
         if (weapons != null) Call(weapons, "OnDisable");
         foreach (InputAction action in actions) action.Disable();
-        if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+        foreach (GameObject instance in created)
+            if (instance != null) Object.DestroyImmediate(instance);
+        created.Clear();
         foreach (Object asset in animationAssets) Object.DestroyImmediate(asset);
         animationAssets.Clear();
         foreach (InputAction action in actions) action.Dispose();
@@ -262,19 +288,57 @@ public sealed class BattleEntryTests
         Assert.That(player.TryAcceptGameplayInput(bomb), Is.True);
     }
 
-    [Test]
-    public void FirstAttackInputStartsCombatAndIsNotLostAtAnalogPressThreshold()
+    [TestCase(false, WeaponAnimationPhase.Attack)]
+    [TestCase(true, WeaponAnimationPhase.Charge)]
+    public void EitherSwordAttackStartsCombatAndIsNotLostAtAnalogPressThreshold(
+        bool special, WeaponAnimationPhase expectedPhase)
     {
         RevealAndArm();
-        Input(new GamepadState { rightTrigger = 0.1f });
+        Input(new GamepadState { leftTrigger = special ? 0.1f : 0f, rightTrigger = special ? 0f : 0.1f });
         Call(entry, "Update");
         Assert.That(starts, Is.Zero);
+        Input(new GamepadState { leftTrigger = special ? 1f : 0f, rightTrigger = special ? 0f : 1f });
+        Assert.That(starts, Is.EqualTo(1));
+        Assert.That(player.IsBattleEntryLocked, Is.False);
+        Assert.That(special ? weapons.HasSpecialAttackInput : weapons.HasMainAttackInput, Is.True);
+        Assert.That(sword.AnimationPhase, Is.EqualTo(expectedPhase));
+    }
+
+    [Test]
+    public void EmptySpecialSlotDoesNotStartCombatButMainAttackDoes()
+    {
+        Set(weapons, "specialWeapon", null);
+        RevealAndArm();
+
+        Input(new GamepadState { leftTrigger = 1f });
+        Call(entry, "Update");
+        Assert.That(starts, Is.Zero);
+        Assert.That(entry.IsWaitingForInput, Is.True);
+        Assert.That(player.IsBattleEntryLocked, Is.True);
+        Assert.That(sword.AnimationPhase, Is.EqualTo(WeaponAnimationPhase.None));
+
         Input(new GamepadState { rightTrigger = 1f });
         Assert.That(starts, Is.EqualTo(1));
         Assert.That(player.IsBattleEntryLocked, Is.False);
-        Assert.That(weapons.HasMainAttackInput, Is.True);
-        Assert.That((bool)typeof(PlayerWeaponController).GetField("mainPressAccepted",
-            BindingFlags.NonPublic | BindingFlags.Instance).GetValue(weapons), Is.True);
+        Assert.That(sword.AnimationPhase, Is.EqualTo(WeaponAnimationPhase.Attack));
+    }
+
+    [Test]
+    public void DisablingWeaponInputCancelsSniperChargeWithoutReleasingIt()
+    {
+        entry.Abort();
+        var sniper = Create("Sniper").AddComponent<SniperRifleWeapon>();
+        sniper.transform.SetParent(player.transform);
+        sniper.Initialize(player);
+        Set(weapons, "specialWeapon", sniper);
+        Input(new GamepadState { leftTrigger = 1f });
+        Assert.That(sniper.AnimationPhase, Is.EqualTo(WeaponAnimationPhase.Charge));
+
+        Call(weapons, "OnDisable");
+
+        Assert.That(sniper.IsAttacking, Is.False);
+        Assert.That(sniper.AnimationPhase, Is.EqualTo(WeaponAnimationPhase.None));
+        Assert.That(player.ActivityState, Is.Not.EqualTo(PlayerActivityState.Busy));
     }
 
     [Test]
@@ -306,12 +370,13 @@ public sealed class BattleEntryTests
     }
 
     [Test]
-    public void SceneCameraDisablesLegacyOutputButPreservesRenderTextureCamera()
+    public void SceneCameraDisablesLegacyPlayerOutputButPreservesOtherCameras()
     {
         Camera legacy = Create("Old Camera").AddComponent<Camera>();
         legacy.transform.SetParent(player.transform);
         Camera textureCamera = Create("Texture Camera").AddComponent<Camera>();
         textureCamera.transform.SetParent(player.transform);
+        Camera cutsceneCamera = Create("Cutscene Camera").AddComponent<Camera>();
         RenderTexture texture = new(16, 16, 0);
         try
         {
@@ -319,6 +384,7 @@ public sealed class BattleEntryTests
             rig.BindPlayer(player);
             Assert.That(legacy.enabled, Is.False);
             Assert.That(textureCamera.enabled, Is.True);
+            Assert.That(cutsceneCamera.enabled, Is.True);
             Assert.That(rig.OutputCamera.enabled, Is.True);
             Assert.That(rig.OutputCamera.orthographicSize, Is.EqualTo(4f));
             player.transform.position = new Vector3(2f, 3f, 0f);
@@ -569,7 +635,7 @@ public sealed class BattleEntryTests
 
     [TestCase("Assets/Resources/Missions/Enemies/PrototypeBoss.asset", "prefab", "Assets/Prefab/projectiles/Enemy.prefab", "6103461773506205544")]
     [TestCase("Assets/Resources/Missions/Enemies/PrototypeEnemy.asset", "prefab", "Assets/Prefab/projectiles/Enemy.prefab", "6103461773506205544")]
-    [TestCase("Assets/Resources/Missions/Characters/DefaultCharacter.asset", "gameplayPrefab", "Assets/Prefab/Player_default.prefab", "6247497842821643870")]
+    [TestCase("Assets/Resources/Missions/Characters/DefaultCharacter.asset", "gameplayPrefab", "Assets/Prefab/PlayableCharacters/Player_default.prefab", "6247497842821643870")]
     public void PrototypeDefinitionsReferenceActualPrefabRoot(string definitionPath, string field, string prefabPath, string expectedFileId)
     {
         Object definition = AssetDatabase.LoadAssetAtPath<ScriptableObject>(definitionPath);

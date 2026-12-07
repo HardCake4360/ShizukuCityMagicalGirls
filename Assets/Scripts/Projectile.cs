@@ -48,7 +48,6 @@ public class Projectile : MonoBehaviour
         }
 
         gameObject.layer = projectileLayer;
-        Physics2D.IgnoreLayerCollision(projectileLayer, projectileLayer, true);
     }
 
     protected virtual void Update()

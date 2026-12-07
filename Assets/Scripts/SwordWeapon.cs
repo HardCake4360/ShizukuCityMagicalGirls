@@ -26,6 +26,7 @@ public class SwordWeapon : Weapon, ISpecialAttackWeapon
     [SerializeField] protected float thrustSpeed = 28f;
     [SerializeField] protected float thrustDuration = 0.2f;
     [SerializeField] protected float thrustWidth = 0.8f;
+    [SerializeField, Min(1)] protected int thrustDamage = int.MaxValue;
     [SerializeField] protected float thrustExitMomentumMultiplier = 0.6f;
     [SerializeField] protected float specialAttackCooldown = 1.5f;
 
@@ -111,19 +112,13 @@ public class SwordWeapon : Weapon, ISpecialAttackWeapon
         CacheReferences();
     }
 
-    protected override void OnDisable()
+    public override void CancelAttack()
     {
-        if (owner != null)
-        {
-            owner.RemoveVisualDirectionOverride(this);
-            owner.CancelVelocityOverride(this, false);
-        }
-
+        if (owner != null) owner.CancelVelocityOverride(this, false);
         state = SwordState.Idle;
-        isAttacking = false;
         isSpecialAttackButtonHeld = false;
         hitTargets.Clear();
-        base.OnDisable();
+        base.CancelAttack();
     }
 
     public override bool CanStartAttack()
@@ -395,7 +390,7 @@ public class SwordWeapon : Weapon, ISpecialAttackWeapon
 
             hitTargets.Add(damageable);
             Vector2 hitPoint = hitCollider.ClosestPoint(center);
-            CombatDamage.Apply(damageable, int.MaxValue, hitPoint, thrustDirection, GetDamageSource(), scoreContext);
+            CombatDamage.Apply(damageable, thrustDamage, hitPoint, thrustDirection, GetDamageSource(), scoreContext);
         }
     }
 

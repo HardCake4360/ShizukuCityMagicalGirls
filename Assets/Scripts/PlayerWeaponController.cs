@@ -45,23 +45,26 @@ public class PlayerWeaponController : MonoBehaviour
         || (specialWeapon != null && specialWeapon.ChangeDirectionWhileHovering);
     public bool HasAttackInput =>
         HasMainAttackInput || HasSpecialAttackInput;
-    public bool HasMainAttackInput => mainAttackAction != null && !InputBlocked(mainAttackAction) && mainAttackAction.IsPressed();
-    public bool HasSpecialAttackInput => specialAttackAction != null && !InputBlocked(specialAttackAction) && specialAttackAction.IsPressed();
+    public bool HasMainAttackInput => IsUsableWeapon(mainWeapon)
+        && mainAttackAction != null && !InputBlocked(mainAttackAction) && mainAttackAction.IsPressed();
+    public bool HasSpecialAttackInput => IsUsableWeapon(specialWeapon)
+        && specialAttackAction != null && !InputBlocked(specialAttackAction) && specialAttackAction.IsPressed();
     private bool InputBlocked(InputAction action) => owner != null && owner.IsGameplayInputBlocked(action);
     public void SetAimCamera(Camera camera) { aimCamera = camera; UpdateAimCache(); }
     public IEnumerable<InputAction> GetGameplayInputActions()
     {
         InitializeInputActions();
-        yield return mainAttackAction;
-        yield return specialAttackAction;
+        if (IsUsableWeapon(mainWeapon)) yield return mainAttackAction;
+        if (IsUsableWeapon(specialWeapon)) yield return specialAttackAction;
     }
     public bool IsMainWeaponAttacking => mainWeapon != null && mainWeapon.IsAttacking;
     public bool IsSpecialWeaponAttacking => specialWeapon != null && specialWeapon.IsAttacking;
     public bool IsAimingForCamera => isActiveAndEnabled
         && (owner == null || (!owner.IsDead && !owner.IsBattleEntryLocked))
         && (IsCameraAimWeapon(mainWeapon) || IsCameraAimWeapon(specialWeapon));
-    private static bool IsCameraAimWeapon(Weapon weapon) =>
-        weapon != null && weapon.isActiveAndEnabled && weapon.IsCameraAiming;
+    private static bool IsUsableWeapon(Weapon weapon) =>
+        weapon != null && weapon.enabled && weapon.gameObject.activeInHierarchy;
+    private static bool IsCameraAimWeapon(Weapon weapon) => IsUsableWeapon(weapon) && weapon.IsCameraAiming;
     public Weapon CurrentAimWeapon
     {
         get
@@ -110,12 +113,6 @@ public class PlayerWeaponController : MonoBehaviour
 
     private void OnDisable()
     {
-        // Releasing a charged weapon can fire it. Death cancels attacks instead.
-        if (owner == null || (!owner.IsDead && !owner.IsBattleEntryLocked))
-        {
-            ReleaseWeapon(mainWeapon);
-            ReleaseSpecialWeapon();
-        }
         aimTurnSpeedLimits.Clear();
         mainPressAccepted = specialPressAccepted = false;
 
@@ -132,6 +129,9 @@ public class PlayerWeaponController : MonoBehaviour
             specialAttackAction.canceled -= OnSpecialAttackCanceled;
             specialAttackAction.Disable();
         }
+
+        if (mainWeapon != null) mainWeapon.CancelAttack();
+        if (specialWeapon != null && specialWeapon != mainWeapon) specialWeapon.CancelAttack();
     }
 
     private void OnDestroy()
@@ -180,42 +180,10 @@ public class PlayerWeaponController : MonoBehaviour
 
     private void InitializeWeapons()
     {
-        FindWeaponsBySlot();
         mainWeapon?.Initialize(owner);
-        specialWeapon?.Initialize(owner);
-    }
-
-    private void FindWeaponsBySlot()
-    {
-        Weapon[] weapons = GetComponentsInChildren<Weapon>(true);
-        for (int i = 0; i < weapons.Length; i++)
+        if (specialWeapon != mainWeapon)
         {
-            Weapon weapon = weapons[i];
-            if (weapon == null)
-            {
-                continue;
-            }
-
-            if (mainWeapon == null && weapon.SlotType == WeaponSlotType.MainWeapon)
-            {
-                mainWeapon = weapon;
-            }
-            else if (specialWeapon == null && weapon.SlotType == WeaponSlotType.SpecialWeapon)
-            {
-                specialWeapon = weapon;
-            }
-            else if (weapon.SlotType == WeaponSlotType.DualWeapon)
-            {
-                if (mainWeapon == null)
-                {
-                    mainWeapon = weapon;
-                }
-
-                if (specialWeapon == null)
-                {
-                    specialWeapon = weapon;
-                }
-            }
+            specialWeapon?.Initialize(owner);
         }
     }
 
@@ -257,6 +225,7 @@ public class PlayerWeaponController : MonoBehaviour
 
     private void OnMainAttackPerformed(InputAction.CallbackContext context)
     {
+        if (!IsUsableWeapon(mainWeapon)) return;
         if (owner != null && !owner.TryAcceptGameplayInput(context.action)) return;
         mainPressAccepted = true;
         mainWeapon?.OnAttackPressed();
@@ -272,6 +241,7 @@ public class PlayerWeaponController : MonoBehaviour
 
     private void OnSpecialAttackPerformed(InputAction.CallbackContext context)
     {
+        if (!IsUsableWeapon(specialWeapon)) return;
         if (owner != null && !owner.TryAcceptGameplayInput(context.action)) return;
         specialPressAccepted = true;
         if (specialWeapon is ISpecialAttackWeapon specialAttackWeapon)

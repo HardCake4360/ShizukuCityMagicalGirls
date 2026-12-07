@@ -225,14 +225,21 @@ public abstract class Weapon : MonoBehaviour
 
     protected virtual void OnDisable()
     {
-        RemoveAimTurnSpeedLimit();
-        ClearWeaponAnimation();
-        ExitWeaponBusyStateImmediately();
+        CancelAttack();
 
         if (floatingWeaponInstance != null)
         {
             floatingWeaponInstance.SetActive(false);
         }
+    }
+
+    public virtual void CancelAttack()
+    {
+        isAttacking = false;
+        RemoveAimTurnSpeedLimit();
+        if (owner != null) owner.RemoveVisualDirectionOverride(this);
+        ClearWeaponAnimation();
+        ExitWeaponBusyStateImmediately();
     }
 
     protected virtual void OnDestroy()
@@ -578,6 +585,7 @@ public abstract class Weapon : MonoBehaviour
     public void NotifyBusyAnimationCompleted()
     {
         animationPhase = WeaponAnimationPhase.None;
+        if (owner != null) owner.RemoveVisualDirectionOverride(this);
     }
 
     public virtual bool CanStartAttack()

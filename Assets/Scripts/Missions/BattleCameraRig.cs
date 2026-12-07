@@ -64,14 +64,15 @@ public sealed class BattleCameraRig : MonoBehaviour
             : System.Array.Empty<PlayerWeaponController>();
         RestoreNormalSize();
         if (player == null) return;
-        // Preserve the character's RenderTexture cameras and their display meshes.
-        foreach (Camera candidate in FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-            if (candidate != OutputCamera && candidate.gameObject.scene == gameObject.scene && candidate.targetTexture == null)
+        // Older player prefabs can still contain a screen camera. Keep texture cameras active.
+        foreach (Camera candidate in player.GetComponentsInChildren<Camera>(true))
+            if (candidate != OutputCamera && candidate.targetTexture == null)
                 candidate.enabled = false;
         AudioListener ownListener = GetComponent<AudioListener>();
-        foreach (AudioListener listener in FindObjectsByType<AudioListener>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-            if (listener.gameObject.scene == gameObject.scene)
-                listener.enabled = listener == ownListener;
+        foreach (AudioListener listener in player.GetComponentsInChildren<AudioListener>(true))
+            if (listener != ownListener)
+                listener.enabled = false;
+        if (ownListener != null) ownListener.enabled = true;
         OutputCamera.enabled = true;
         foreach (PlayerWeaponController weapons in aimControllers)
             weapons.SetAimCamera(OutputCamera);

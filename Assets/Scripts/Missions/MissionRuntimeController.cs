@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public enum MissionRuntimeState
 {
@@ -40,10 +41,14 @@ public sealed class MissionRuntimeController : MonoBehaviour
     [SerializeField] private MissionDefinition fallbackMission;
     [SerializeField] private PlayableCharacterDefinition fallbackCharacter;
 
-    [Header("Scene")]
+    [Header("캐릭터 스폰 위치")]
+    [Tooltip("로비에서 출격한 캐릭터가 생성될 위치와 회전입니다. 씬의 빈 오브젝트 등을 드래그해 지정하세요. 미지정 시 월드 원점에 생성합니다.")]
     [SerializeField] private Transform playerSpawnPoint;
+    [Tooltip("GamePlayScene을 직접 실행할 때 사용할 스폰 위치와 회전입니다. 미지정 시 Player Spawn Point를 사용합니다.")]
+    [SerializeField] private Transform fallbackPlayerSpawnPoint;
+
+    [Header("Scene")]
     [SerializeField] private Transform bossSpawnPoint;
-    [SerializeField] private bool replaceScenePlayers = true;
     [SerializeField] private LayerMask blockedSpawnLayers;
     [SerializeField, Min(1)] private int spawnPositionAttempts = 12;
     [Tooltip("Spawn one of each registered regular enemy type first, within the alive enemy limit.")]
@@ -133,10 +138,11 @@ public sealed class MissionRuntimeController : MonoBehaviour
             return;
         }
 
-        player = PreparePlayer(character);
+        Transform spawnPoint = request == null && fallbackPlayerSpawnPoint != null
+            ? fallbackPlayerSpawnPoint : playerSpawnPoint;
+        player = PreparePlayer(character, spawnPoint);
         if (player == null)
         {
-            Debug.LogError("Mission could not find or create a Player.", this);
             SetState(MissionRuntimeState.Inactive);
             return;
         }
@@ -202,39 +208,32 @@ public sealed class MissionRuntimeController : MonoBehaviour
         MissionFailed?.Invoke(deadPlayer);
     }
 
-    private Player PreparePlayer(PlayableCharacterDefinition selectedCharacter)
+    private Player PreparePlayer(PlayableCharacterDefinition selectedCharacter, Transform spawnPoint)
     {
-        Player[] scenePlayers = FindObjectsByType<Player>(FindObjectsSortMode.None);
         if (selectedCharacter == null)
         {
-            return scenePlayers.Length > 0 ? scenePlayers[0] : null;
+            Debug.LogError("No mission launch request or fallback character was assigned.", this);
+            return null;
         }
 
-        if (selectedCharacter.GameplayPrefab == null
-            || selectedCharacter.GameplayPrefab.GetComponentInChildren<Player>(true) == null)
+        GameObject prefab = selectedCharacter.GameplayPrefab;
+        if (prefab == null || prefab.GetComponentInChildren<Player>(true) == null)
         {
             Debug.LogError($"Selected character '{selectedCharacter.Id}' has no valid gameplay Player prefab.", selectedCharacter);
             return null;
         }
 
-        if (replaceScenePlayers)
-        {
-            scenePlayers = FindObjectsByType<Player>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            for (int i = 0; i < scenePlayers.Length; i++)
-            {
-                scenePlayers[i].gameObject.SetActive(false);
-            }
-        }
-
-        Vector3 position = playerSpawnPoint != null ? playerSpawnPoint.position : Vector3.zero;
-        Quaternion rotation = playerSpawnPoint != null ? playerSpawnPoint.rotation : Quaternion.identity;
-        GameObject instance = Instantiate(selectedCharacter.GameplayPrefab, position, rotation);
+        Vector3 position = spawnPoint != null ? spawnPoint.position : Vector3.zero;
+        Quaternion rotation = spawnPoint != null ? spawnPoint.rotation : Quaternion.identity;
+        GameObject instance = Instantiate(prefab, position, rotation);
+        if (instance.scene != gameObject.scene)
+            SceneManager.MoveGameObjectToScene(instance, gameObject.scene);
         instance.SetActive(true);
         Player spawnedPlayer = instance.GetComponentInChildren<Player>();
-        if (spawnedPlayer == null)
+        if (spawnedPlayer == null || !spawnedPlayer.enabled)
         {
             Debug.LogError(
-                $"Character prefab '{selectedCharacter.GameplayPrefab.name}' has no Player component.",
+                $"Character prefab '{prefab.name}' has no active Player component.",
                 selectedCharacter
             );
             Destroy(instance);
@@ -275,13 +274,8 @@ public sealed class MissionRuntimeController : MonoBehaviour
 
     private void BindPlayerBackgrounds(Player activePlayer)
     {
-        Camera[] cameras = activePlayer.GetComponentsInChildren<Camera>();
-        Camera playerCamera = Array.Find(cameras,
-            camera => camera.isActiveAndEnabled && camera.orthographic && camera.CompareTag("MainCamera"));
-        if (playerCamera == null)
-            playerCamera = Array.Find(cameras, camera => camera.isActiveAndEnabled && camera.orthographic);
-        if (battleCamera != null) playerCamera = battleCamera.OutputCamera;
-        if (playerCamera == null)
+        Camera outputCamera = battleCamera != null ? battleCamera.OutputCamera : null;
+        if (outputCamera == null)
             return;
 
         HorizontalTiledBackground[] backgrounds = FindObjectsByType<HorizontalTiledBackground>(
@@ -289,7 +283,7 @@ public sealed class MissionRuntimeController : MonoBehaviour
         foreach (HorizontalTiledBackground background in backgrounds)
         {
             if (background.gameObject.scene == activePlayer.gameObject.scene)
-                background.SetTargetCamera(playerCamera);
+                background.SetTargetCamera(outputCamera);
         }
     }
 

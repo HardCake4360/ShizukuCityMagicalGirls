@@ -82,9 +82,11 @@ public class HitscanWeapon : Weapon
         TickAttackStartDelay();
     }
 
-    protected override void OnDisable()
+    public override void CancelAttack()
     {
-        base.OnDisable();
+        base.CancelAttack();
+        attackStarted = false;
+        attackStartTimer = 0f;
         if (beamVisual != null)
         {
             beamVisual.Hide();
